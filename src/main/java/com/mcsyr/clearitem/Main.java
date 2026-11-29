@@ -166,7 +166,23 @@ public class Main extends JavaPlugin {
   /** 密集掉落物检测：提醒中统计附近玩家的半径（格） */
   public static Integer DenseDropNearbyRadius = 32;
 
+  /** 密集掉落物检测：附近玩家名最多显示几个，超出合并为「等N人」，0 表示不限制 */
+  public static Integer DenseDropMaxNearbyNames = 2;
+
+  /** 密集掉落物检测：控制台单行提醒文案 */
   public static String DenseDropMessageAlert = "";
+
+  /** 密集掉落物检测：游戏内第一行，世界与掉落物数量 */
+  public static String DenseDropMessageLineHead = "";
+
+  /** 密集掉落物检测：游戏内第二行，坐标与两个按钮 */
+  public static String DenseDropMessageLineCoord = "";
+
+  /** 密集掉落物检测：游戏内第三行，附近玩家 */
+  public static String DenseDropMessageLinePlayers = "";
+
+  /** 密集掉落物检测：附近玩家超出显示上限时的补充文案 */
+  public static String DenseDropMessageNearbyMore = "";
 
   public static String DenseDropMessageTpButton = "";
 
@@ -186,7 +202,7 @@ public class Main extends JavaPlugin {
 
   public static String DenseDropMessagePurgeResult = "";
 
-  public static String Version = "3.4.1";
+  public static String Version = "3.4.2";
 
   public static List<String> Arg1_TabCommand= new ArrayList<>(Arrays.asList("open","share","discard","drop"));
 
@@ -280,8 +296,14 @@ public class Main extends JavaPlugin {
     DenseDropPurgeBatch = Config.isSet("DenseDrop.PurgeBatch") ? Config.getInt("DenseDrop.PurgeBatch") : 500;
     DenseDropAlertCooldown = Config.isSet("DenseDrop.AlertCooldown") ? Config.getInt("DenseDrop.AlertCooldown") : 180;
     DenseDropNearbyRadius = Config.isSet("DenseDrop.NearbyRadius") ? Config.getInt("DenseDrop.NearbyRadius") : 32;
+    DenseDropMaxNearbyNames = Config.isSet("DenseDrop.MaxNearbyNames") ? Config.getInt("DenseDrop.MaxNearbyNames") : 2;
     DenseDropMessageAlert = denseDropMessage("DenseDrop.Message.Alert",
             "&4[警告] &b世界：%world% &e坐标：%X% %Y% %Z% &4附近掉落物达到 &e%count% &4件，附近玩家：&f%players%");
+    DenseDropMessageLineHead = denseDropMessage("DenseDrop.Message.LineHead",
+            "&4[警告] &b世界：%world% &4掉落物达到 &e%count% &4件");
+    DenseDropMessageLineCoord = denseDropMessage("DenseDrop.Message.LineCoord", "&7坐标：&f%X% %Y% %Z%");
+    DenseDropMessageLinePlayers = denseDropMessage("DenseDrop.Message.LinePlayers", "&7附近玩家：&f%players%");
+    DenseDropMessageNearbyMore = denseDropMessage("DenseDrop.Message.NearbyMore", " &7等%more%人");
     DenseDropMessageTpButton = denseDropMessage("DenseDrop.Message.TpButton", " &b[&e点此传送&b]");
     DenseDropMessageTpInfo = denseDropMessage("DenseDrop.Message.TpInfo", "传送到该位置(仅管理员)");
     DenseDropMessageCleanButton = denseDropMessage("DenseDrop.Message.CleanButton", " &c[&e点此清理&c]");

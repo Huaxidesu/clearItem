@@ -3,9 +3,11 @@ package com.mcsyr.clearitem;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import net.md_5.bungee.api.chat.ClickEvent;
@@ -359,25 +361,36 @@ public class DenseDrop {
         alert(world, chunkX, chunkZ, count, sample);
     }
 
-    /** 全服提醒，附带传送与清理按钮 */
+    /**
+     * 全服提醒，附带传送与清理按钮。
+     * <p>
+     * 1.7.10 的聊天行可用宽度只有 320 像素，整句下发必然被拆行，中文没有空格可供回退，
+     * 会出现半句被甩到下一行、按钮被从中间切断的情况，因此改为三条独立消息：
+     * 第一条世界与数量，第二条坐标与两个按钮，第三条附近玩家。
+     */
     private static void alert(World world, int chunkX, int chunkZ, int count, Location sample) {
         double x = sample.getX();
         double y = sample.getY();
         double z = sample.getZ();
         String worldName = world.getName();
-        String message = text(Main.DenseDropMessageAlert)
-                .replace("%world%", tools.IncludeWorldAlias(worldName))
-                .replace("%X%", format(x))
-                .replace("%Y%", format(y))
-                .replace("%Z%", format(z))
-                .replace("%count%", String.valueOf(count))
-                .replace("%players%", nearbyPlayers(world, x, y, z, nz(Main.DenseDropNearbyRadius)));
+        String coordX = format(x);
+        String coordY = format(y);
+        String coordZ = format(z);
+        String nearby = nearbyPlayers(world, x, y, z, nz(Main.DenseDropNearbyRadius));
 
-        TextComponent line = new TextComponent(message);
+        TextComponent head = new TextComponent(text(Main.DenseDropMessageLineHead)
+                .replace("%world%", tools.IncludeWorldAlias(worldName))
+                .replace("%count%", String.valueOf(count)));
+        TextComponent coord = new TextComponent(text(Main.DenseDropMessageLineCoord)
+                .replace("%X%", coordX)
+                .replace("%Y%", coordY)
+                .replace("%Z%", coordZ));
+        TextComponent playersLine = new TextComponent(text(Main.DenseDropMessageLinePlayers)
+                .replace("%players%", nearby));
 
         TextComponent teleport = new TextComponent(text(Main.DenseDropMessageTpButton));
         teleport.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND,
-                "/citem tp " + worldName + " " + format(x) + " " + format(y) + " " + format(z)));
+                "/citem tp " + worldName + " " + coordX + " " + coordY + " " + coordZ));
         teleport.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
                 new ComponentBuilder(text(Main.DenseDropMessageTpInfo)).create()));
 
@@ -387,11 +400,24 @@ public class DenseDrop {
         clean.setHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
                 new ComponentBuilder(text(Main.DenseDropMessageCleanInfo)).create()));
 
-        Player[] players = Bukkit.getServer().getOnlinePlayers().toArray(new Player[0]);
-        for (Player player : players) {
-            player.spigot().sendMessage(line, teleport, clean);
+        Player[] online = Bukkit.getServer().getOnlinePlayers().toArray(new Player[0]);
+        for (Player player : online) {
+            player.spigot().sendMessage(head);
+            player.spigot().sendMessage(coord, teleport, clean);
+            player.spigot().sendMessage(playersLine);
         }
-        Bukkit.getServer().getConsoleSender().sendMessage(message);
+        Bukkit.getServer().getConsoleSender().sendMessage(consoleAlert(worldName, x, y, z, count, nearby));
+    }
+
+    /** 控制台提醒，保留单行文案，便于日志检索 */
+    private static String consoleAlert(String worldName, double x, double y, double z, int count, String nearby) {
+        return text(Main.DenseDropMessageAlert)
+                .replace("%world%", tools.IncludeWorldAlias(worldName))
+                .replace("%X%", format(x))
+                .replace("%Y%", format(y))
+                .replace("%Z%", format(z))
+                .replace("%count%", String.valueOf(count))
+                .replace("%players%", nearby);
     }
 
     private static void broadcastChunkMaxItems(World world, Location sample, int count) {
@@ -404,12 +430,17 @@ public class DenseDrop {
         Bukkit.getServer().broadcastMessage(message);
     }
 
-    /** 半径内的玩家名，逗号分隔；没有则返回配置里的占位文案 */
+    /**
+     * 半径内的玩家名，逗号分隔；没有则返回配置里的占位文案。
+     * <p>
+     * 玩家名先去重，再按 {@code DenseDrop.MaxNearbyNames} 截断，超出部分合并为「等N人」，
+     * 避免同一名玩家重复出现、玩家较多时该行无限增长。
+     */
     private static String nearbyPlayers(World world, double x, double y, double z, int radius) {
         if (radius <= 0) {
             return text(Main.DenseDropMessageNoNearby);
         }
-        StringBuilder builder = new StringBuilder();
+        Set<String> names = new LinkedHashSet<String>();
         double limit = (double) radius * radius;
         for (Player player : world.getPlayers()) {
             Location location = player.getLocation();
@@ -419,12 +450,29 @@ public class DenseDrop {
             if (dx * dx + dy * dy + dz * dz > limit) {
                 continue;
             }
+            names.add(player.getName());
+        }
+        if (names.isEmpty()) {
+            return text(Main.DenseDropMessageNoNearby);
+        }
+        int max = nz(Main.DenseDropMaxNearbyNames);
+        StringBuilder builder = new StringBuilder();
+        int shown = 0;
+        for (String name : names) {
+            if (max > 0 && shown >= max) {
+                break;
+            }
             if (builder.length() > 0) {
                 builder.append(", ");
             }
-            builder.append(player.getName());
+            builder.append(name);
+            shown++;
         }
-        return builder.length() == 0 ? text(Main.DenseDropMessageNoNearby) : builder.toString();
+        if (max > 0 && names.size() > shown) {
+            builder.append(text(Main.DenseDropMessageNearbyMore)
+                    .replace("%more%", String.valueOf(names.size() - shown)));
+        }
+        return builder.toString();
     }
 
     /** 移除单件掉落物，放入垃圾箱并累计结果 */

@@ -171,10 +171,23 @@ DenseDrop:
   AlertCooldown: 180
   # 提醒中统计附近玩家的半径(格)
   NearbyRadius: 32
+  # 提醒中最多显示几个附近玩家名，超出的合并为「等N人」，设为 0 表示不限制
+  MaxNearbyNames: 2
   # 提醒文案
-  # 可用占位符：%world% 世界 %X% %Y% %Z% 坐标 %count% 掉落物数量 %players% 附近玩家
+  # 游戏内按三条独立消息下发：第一行世界与数量，第二行坐标与两个按钮，第三行附近玩家。
+  # 1.7.10 的聊天行只有 320 像素宽，整句下发必然被拆行，中文没有空格可供回退，排版会错乱。
   Message:
+    # 控制台使用的单行文案(不发送到游戏内)
+    # 可用占位符：%world% 世界 %X% %Y% %Z% 坐标 %count% 掉落物数量 %players% 附近玩家
     Alert: "&4[警告] &b世界：%world% &e坐标：%X% %Y% %Z% &4附近掉落物达到 &e%count% &4件，附近玩家：&f%players%"
+    # 游戏内第一行：世界与掉落物数量；可用占位符 %world% %count%
+    LineHead: "&4[警告] &b世界：%world% &4掉落物达到 &e%count% &4件"
+    # 游戏内第二行：坐标与右侧两个按钮；可用占位符 %X% %Y% %Z%
+    LineCoord: "&7坐标：&f%X% %Y% %Z%"
+    # 游戏内第三行：附近玩家；可用占位符 %players%
+    LinePlayers: "&7附近玩家：&f%players%"
+    # 附近玩家超过显示上限时追加的文案；可用占位符 %more%
+    NearbyMore: " &7等%more%人"
     # 传送按钮的文字与提示
     TpButton: " &b[&e点此传送&b]"
     TpInfo: "传送到该位置(仅管理员)"

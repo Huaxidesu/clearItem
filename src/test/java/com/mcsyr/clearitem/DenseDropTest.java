@@ -52,25 +52,54 @@ public class DenseDropTest {
     }
 
     @Test
-    public void verifyTriggersOnFirstThresholdCrossing() {
-        assertFalse("one item below the threshold does not verify",
-                DenseDrop.needsVerify(999, 0, 1000));
-        assertTrue("reaching the threshold verifies",
-                DenseDrop.needsVerify(1000, 0, 1000));
+    public void estimateAddsNewItemsToMeasuredCount() {
+        assertEquals("no new spawn keeps the measured count",
+                900, DenseDrop.estimate(900, 0));
+        assertEquals("new spawns are added on top of the measured count",
+                1000, DenseDrop.estimate(900, 100));
+        assertEquals("unknown measured count starts from zero",
+                5, DenseDrop.estimate(-1, 5));
     }
 
     @Test
-    public void verifyTriggersWhenManyItemsSpawnAtOnce() {
-        assertTrue("a burst that jumps from 0 to 15000 still verifies",
-                DenseDrop.needsVerify(15000, 0, 1000));
+    public void estimateSaturatesInsteadOfOverflowing() {
+        assertEquals(Integer.MAX_VALUE, DenseDrop.estimate(Integer.MAX_VALUE - 1, 10));
     }
 
     @Test
-    public void verifyDoesNotRepeatForTheSameBatch() {
-        assertFalse("after verifying at 1000, 1500 does not verify again",
-                DenseDrop.needsVerify(1500, 1000, 1000));
-        assertTrue("another 1000 items later verifies again",
-                DenseDrop.needsVerify(2000, 1000, 1000));
+    public void recheckStartsAtThreshold() {
+        assertFalse("999 estimated items are below the 1000 threshold",
+                DenseDrop.needsRecheck(999, 1000));
+        assertTrue("1000 estimated items reach the threshold",
+                DenseDrop.needsRecheck(1000, 1000));
+        assertFalse("a disabled threshold never rechecks",
+                DenseDrop.needsRecheck(20000, 0));
+    }
+
+    /**
+     * 旧版按「新增数量」判定复核，实测只有 900 时要把新增量重新攒满一整档
+     * （到 1900）才会复核；改按估算存量判定后，再新增 100 件即应复核。
+     */
+    @Test
+    public void rechecksAfterMeasured900Plus100() {
+        int measured = 900;
+        int spawned = 100;
+        int estimated = DenseDrop.estimate(measured, spawned);
+        assertTrue("900 measured plus 100 new items must recheck", DenseDrop.needsRecheck(estimated, 1000));
+    }
+
+    @Test
+    public void recheckKeepsWorkingBelowThreshold() {
+        int estimated = DenseDrop.estimate(900, 99);
+        assertFalse("999 estimated items still wait", DenseDrop.needsRecheck(estimated, 1000));
+        assertTrue("one more item rechecks", DenseDrop.needsRecheck(DenseDrop.estimate(900, 100), 1000));
+    }
+
+    @Test
+    public void recheckUsesAlertThresholdAndClearThresholdSeparately() {
+        int estimated = DenseDrop.estimate(13, 5);
+        assertTrue("18 estimated items reach the alert threshold of 10", DenseDrop.needsRecheck(estimated, 10));
+        assertFalse("18 estimated items stay below the clear threshold of 20", DenseDrop.needsRecheck(estimated, 20));
     }
 
     @Test

@@ -169,6 +169,15 @@ public class Main extends JavaPlugin {
   /** 密集掉落物检测：附近玩家名最多显示几个，超出合并为「等N人」，0 表示不限制 */
   public static Integer DenseDropMaxNearbyNames = 2;
 
+  /** 密集掉落物检测：每 tick 最多复核几个区块 */
+  public static Integer DenseDropVerifyBatch = 16;
+
+  /** 密集掉落物检测：每 tick 用于复核的耗时预算（毫秒） */
+  public static Integer DenseDropVerifyBudgetMs = 2;
+
+  /** 密集掉落物检测：同一区块两次复核之间的最小间隔（tick） */
+  public static Integer DenseDropVerifyGap = 5;
+
   /** 密集掉落物检测：控制台单行提醒文案 */
   public static String DenseDropMessageAlert = "";
 
@@ -202,7 +211,7 @@ public class Main extends JavaPlugin {
 
   public static String DenseDropMessagePurgeResult = "";
 
-  public static String Version = "3.4.2";
+  public static String Version = "3.4.3";
 
   public static List<String> Arg1_TabCommand= new ArrayList<>(Arrays.asList("open","share","discard","drop"));
 
@@ -220,6 +229,12 @@ public class Main extends JavaPlugin {
     loadConfig();
     tools.Scheduler();
     tools.TraversePlayer();
+    DenseDrop.start();
+  }
+
+  @Override
+  public void onDisable() {
+    DenseDrop.stop();
   }
 
   public static void loadConfig() {
@@ -297,6 +312,9 @@ public class Main extends JavaPlugin {
     DenseDropAlertCooldown = Config.isSet("DenseDrop.AlertCooldown") ? Config.getInt("DenseDrop.AlertCooldown") : 180;
     DenseDropNearbyRadius = Config.isSet("DenseDrop.NearbyRadius") ? Config.getInt("DenseDrop.NearbyRadius") : 32;
     DenseDropMaxNearbyNames = Config.isSet("DenseDrop.MaxNearbyNames") ? Config.getInt("DenseDrop.MaxNearbyNames") : 2;
+    DenseDropVerifyBatch = Config.isSet("DenseDrop.VerifyBatch") ? Config.getInt("DenseDrop.VerifyBatch") : 16;
+    DenseDropVerifyBudgetMs = Config.isSet("DenseDrop.VerifyBudgetMs") ? Config.getInt("DenseDrop.VerifyBudgetMs") : 2;
+    DenseDropVerifyGap = Config.isSet("DenseDrop.VerifyGap") ? Config.getInt("DenseDrop.VerifyGap") : 5;
     DenseDropMessageAlert = denseDropMessage("DenseDrop.Message.Alert",
             "&4[警告] &b世界：%world% &e坐标：%X% %Y% %Z% &4附近掉落物达到 &e%count% &4件，附近玩家：&f%players%");
     DenseDropMessageLineHead = denseDropMessage("DenseDrop.Message.LineHead",

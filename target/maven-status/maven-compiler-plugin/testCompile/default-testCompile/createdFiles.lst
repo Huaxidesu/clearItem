@@ -1,2 +1,6 @@
 com\mcsyr\clearitem\MinAgeTest.class
 com\mcsyr\clearitem\DenseDropTest.class
+com\mcsyr\clearitem\DenseDropQueueTest.class
+com\mcsyr\clearitem\DenseDropQueueTest$FakeClock.class
+com\mcsyr\clearitem\DenseDropQueueTest$1.class
+com\mcsyr\clearitem\DenseDropQueueTest$Recorder.class

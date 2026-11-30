@@ -1,3 +1,5 @@
+com\mcsyr\clearitem\DenseDropQueue$1.class
+com\mcsyr\clearitem\DenseDropQueue.class
 com\mcsyr\clearitem\DenseDrop.class
 com\mcsyr\clearitem\DenseDrop$ChunkStat.class
 com\mcsyr\clearitem\DenseDrop$PurgeCallback.class
@@ -6,7 +8,10 @@ com\mcsyr\clearitem\DenseDrop$PurgeJob.class
 com\mcsyr\clearitem\Dustbin.class
 com\mcsyr\clearitem\Event.class
 com\mcsyr\clearitem\command.class
+com\mcsyr\clearitem\DenseDropQueue$Handler.class
+com\mcsyr\clearitem\DenseDropQueue$Nanos.class
 com\mcsyr\clearitem\DenseDrop$1.class
 com\mcsyr\clearitem\DenseDrop$Result.class
 com\mcsyr\clearitem\Main.class
 com\mcsyr\clearitem\tools.class
+com\mcsyr\clearitem\DenseDropQueue$Ticket.class

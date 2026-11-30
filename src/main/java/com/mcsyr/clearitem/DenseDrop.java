@@ -27,12 +27,14 @@ import org.bukkit.entity.Player;
  * 密集掉落物检测。
  * <p>
  * 性能模型：掉落事件只做一次常数开销的计数（取区块坐标、自增一个计数器），
- * 不做任何实体查询；只有当某个区块自上次复核以来新增的掉落物达到阈值时，
- * 才在下一 tick 复核一次该区块。复核只读取该区块的实体列表
- * （{@link Chunk#getEntities()}），不再遍历整个世界，也不使用
+ * 不做任何实体查询。计数器保存的是「上次实测数量 + 之后新增」，估算存量达到阈值时
+ * 才把该区块登记进复核队列，由每 tick 运行的驱动任务逐个复核。复核只读取该区块的
+ * 实体列表（{@link Chunk#getEntities()}），不再遍历整个世界，也不使用
  * {@code getNearbyEntities} 那样的立方体范围查询。
  * <p>
- * 没有任何常驻的定时统计任务：平时计数为 0，开销为 0；提醒前一定会先复核真实数量，
+ * 常驻任务只有一个每 tick 运行的驱动任务：队列为空时它只做一次空判断，开销可忽略；
+ * 队列非空时按「每 tick 最多复核多少个区块」与耗时预算领取，超出部分留到下一 tick，
+ * 因此热区不会因为复核而出现单 tick 尖峰。提醒前一定会先复核真实数量，
  * 因此计数漂移不会造成误报。这依赖「掉落物必然触发 ItemSpawnEvent」这一前提，
  * 区块重新加载时从存档恢复的掉落物不计入（这类残留由每 15 分钟的定时清理处理）。
  * <p>
@@ -55,8 +57,17 @@ public class DenseDrop {
     /** 各区块取样到的掉落物位置，提醒里的坐标取自这里 */
     private static final Map<String, Location> Samples = new ConcurrentHashMap<>();
 
-    /** 已排队等待复核的区块，避免同一区块重复排队 */
-    private static final Map<String, Boolean> Pending = new ConcurrentHashMap<>();
+    /** 待复核区块队列，实体查询全部集中到驱动任务里执行 */
+    private static final DenseDropQueue RecheckQueue = new DenseDropQueue();
+
+    /** 各区块上次扫描所在的 tick，用于保证同一区块两次扫描之间留出间隔 */
+    private static final Map<String, Long> LastScan = new ConcurrentHashMap<>();
+
+    /** 驱动任务的 tick 计数器，每个服务端 tick 加一 */
+    private static volatile long TickCounter;
+
+    /** 驱动任务编号，-1 表示未启动 */
+    private static int DriverTask = -1;
 
     /** 缓存下来的 {@code Chunk#getEntities} 方法，不同服务端版本返回类型不同，按实际类型处理 */
     private static volatile Method GetEntitiesMethod;
@@ -81,14 +92,27 @@ public class DenseDrop {
     }
 
     /**
-     * 是否需要复核：自上次复核以来新增的掉落物数量达到阈值。
-     * 一次性刷出上万件物品时计数会直接跨过阈值，用差值判断可以保证一定触发一次复核。
+     * 估算的区块存量：上次实测数量加上之后新增的数量。
+     * 溢出时饱和到 {@link Integer#MAX_VALUE}，避免负数把阈值判断带偏。
      */
-    public static boolean needsVerify(int current, int lastVerified, int trigger) {
-        if (trigger <= 0) {
-            return false;
+    public static int estimate(int measured, int spawned) {
+        if (spawned <= 0) {
+            return Math.max(measured, 0);
         }
-        return current - lastVerified >= trigger;
+        long sum = (long) Math.max(measured, 0) + spawned;
+        return sum > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) sum;
+    }
+
+    /**
+     * 估算存量是否需要复核。
+     * <p>
+     * 判定依据是「估算的存量」而不是「自上次复核以来新增的数量」：实测值低于阈值时
+     * （合堆后实体数少于掉落次数），只补够差的那些数量就该再复核一次；
+     * 按新增量判定会把已经攒下的差额一并吃掉，分批挖矿时要再攒满一整档才会复核，
+     * 单区块存量早已过线却不提醒。
+     */
+    public static boolean needsRecheck(int estimated, int trigger) {
+        return trigger > 0 && estimated >= trigger;
     }
 
     public static boolean isCoolingDown(long now, long lastAlertAt, int cooldownSeconds) {
@@ -98,7 +122,7 @@ public class DenseDrop {
         return now - lastAlertAt < cooldownSeconds * 1000L;
     }
 
-    /** 掉落事件入口：只做常数开销的计数，达到阈值时下一 tick 复核一次该区块 */
+    /** 掉落事件入口：只做常数开销的计数，估算存量达到阈值时登记一次复核 */
     public static void onItemSpawn(Item item) {
         if (item == null) {
             return;
@@ -121,34 +145,61 @@ public class DenseDrop {
         int chunkZ = toChunk(location.getZ());
         String key = chunkKey(world.getName(), chunkX, chunkZ);
 
-        int current = increment(key);
-        Integer verified = LastVerified.get(key);
-        if (!needsVerify(current, verified == null ? 0 : verified, trigger)) {
+        // Counts 里存的就是估算存量，直接与阈值比较；不能在复核前改写它，
+        // 否则实测偏低时这段增量会被丢掉，正是旧版的漏报原因。
+        int estimated = increment(key);
+        if (!needsRecheck(estimated, trigger)) {
             return;
         }
-
-        LastVerified.put(key, current);
-        scheduleVerify(world, key, chunkX, chunkZ);
+        requestRecheck(world, key, chunkX, chunkZ);
     }
 
-    /** 复核入口，必须在主线程调用 */
-    public static void verify(World world, int chunkX, int chunkZ) {
-        if (world == null) {
+    /**
+     * 复核单个区块，由驱动任务在主线程调用。
+     * <p>
+     * 实测数量会覆盖估算值，成为下一轮的起点；区块已卸载或已无掉落物时丢弃该区块的状态。
+     */
+    private static void recheck(String key, World world, int chunkX, int chunkZ) {
+        if (key == null || world == null) {
             return;
         }
-        String key = chunkKey(world.getName(), chunkX, chunkZ);
-        Pending.remove(key);
-
+        LastScan.put(key, TickCounter);
         ChunkStat stat = statChunk(world, chunkX, chunkZ);
         if (stat == null || stat.count <= 0) {
             forget(key);
             return;
         }
-
         Counts.put(key, stat.count);
         LastVerified.put(key, stat.count);
         Samples.put(key, stat.sample);
         evaluate(world, chunkX, chunkZ, stat.count, stat.sample);
+    }
+
+    /** 启动复核驱动任务，重复调用无副作用 */
+    public static void start() {
+        if (DriverTask >= 0 || Main.plugin == null) {
+            return;
+        }
+        DriverTask = Bukkit.getScheduler().runTaskTimer(Main.plugin, DenseDrop::tick, 1L, 1L).getTaskId();
+    }
+
+    /** 停止复核驱动任务并清空队列，插件停用或重载时调用 */
+    public static void stop() {
+        if (DriverTask >= 0) {
+            Bukkit.getScheduler().cancelTask(DriverTask);
+            DriverTask = -1;
+        }
+        RecheckQueue.clear();
+        LastScan.clear();
+    }
+
+    /** 驱动任务：每个 tick 按预算领取待复核区块，队列为空时立即返回 */
+    private static void tick() {
+        ++TickCounter;
+        if (RecheckQueue.isEmpty()) {
+            return;
+        }
+        RecheckQueue.drain(TickCounter, verifyPerTick(), verifyBudgetNanos(), DenseDrop::recheck);
     }
 
     /**
@@ -231,16 +282,43 @@ public class DenseDrop {
             Counts.clear();
             LastVerified.clear();
             Samples.clear();
+            LastScan.clear();
+            RecheckQueue.clear();
         }
         Integer value = Counts.merge(key, 1, (left, right) -> left + right);
         return value == null ? 0 : value;
     }
 
-    private static void scheduleVerify(World world, String key, int chunkX, int chunkZ) {
-        if (Pending.putIfAbsent(key, Boolean.TRUE) != null) {
-            return;
+    /** 登记一次复核；同一区块已在队列中时不重复登记，两次扫描之间至少间隔若干 tick */
+    private static void requestRecheck(World world, String key, int chunkX, int chunkZ) {
+        long tick = TickCounter;
+        Long last = LastScan.get(key);
+        long notBefore = last == null ? tick : last + verifyGap();
+        RecheckQueue.offer(key, world, chunkX, chunkZ, tick, notBefore);
+    }
+
+    /** 同一区块两次扫描之间的最小间隔（tick），至少为 1 */
+    private static int verifyGap() {
+        int gap = nz(Main.DenseDropVerifyGap);
+        return gap < 1 ? 1 : gap;
+    }
+
+    /** 每 tick 最多复核几个区块，至少为 1，上限 256 */
+    private static int verifyPerTick() {
+        int value = nz(Main.DenseDropVerifyBatch);
+        if (value < 1) {
+            return 16;
         }
-        Bukkit.getScheduler().runTask(Main.plugin, () -> verify(world, chunkX, chunkZ));
+        return Math.min(value, 256);
+    }
+
+    /** 每 tick 复核的耗时预算，至少 1 毫秒 */
+    private static long verifyBudgetNanos() {
+        int millis = nz(Main.DenseDropVerifyBudgetMs);
+        if (millis < 1) {
+            millis = 2;
+        }
+        return millis * 1000000L;
     }
 
     /** 读取单个区块的掉落物数量，区块未加载时返回 null */
@@ -516,6 +594,8 @@ public class DenseDrop {
         Counts.remove(key);
         LastVerified.remove(key);
         Samples.remove(key);
+        LastScan.remove(key);
+        RecheckQueue.drop(key);
     }
 
     /**
@@ -531,6 +611,8 @@ public class DenseDrop {
         Counts.keySet().removeIf(key -> key.startsWith(prefix));
         LastVerified.keySet().removeIf(key -> key.startsWith(prefix));
         Samples.keySet().removeIf(key -> key.startsWith(prefix));
+        LastScan.keySet().removeIf(key -> key.startsWith(prefix));
+        RecheckQueue.dropPrefix(prefix);
     }
 
     /** 写一条审计日志，控制台消息不会落进 latest.log，排查时以日志为准 */

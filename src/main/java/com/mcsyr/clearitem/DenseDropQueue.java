@@ -125,16 +125,14 @@ final class DenseDropQueue {
             Ticket ticket = tickets.get(key);
             if (ticket == null) {
                 order.pollFirst();
-                continue;
-            }
-            if (ticket.notBefore > tick) {
+            } else if (ticket.notBefore > tick) {
                 order.addLast(order.pollFirst());
-                continue;
+            } else {
+                order.pollFirst();
+                tickets.remove(key);
+                handler.run(key, ticket.world, ticket.chunkX, ticket.chunkZ);
+                ++handled;
             }
-            order.pollFirst();
-            tickets.remove(key);
-            handler.run(key, ticket.world, ticket.chunkX, ticket.chunkZ);
-            ++handled;
             if (nanos.now() - started >= budgetNanos) {
                 break;
             }

@@ -2,6 +2,7 @@ package com.mcsyr.clearitem;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -22,6 +23,7 @@ import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Item;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
 
 /**
  * 密集掉落物检测。
@@ -47,9 +49,6 @@ public class DenseDrop {
 
     /** 各区块累计的掉落物计数 */
     private static final Map<String, Integer> Counts = new ConcurrentHashMap<>();
-
-    /** 各区块上次复核时的计数，用于判断是否还需要复核 */
-    private static final Map<String, Integer> LastVerified = new ConcurrentHashMap<>();
 
     /** 各区块上次提醒的时间（毫秒） */
     private static final Map<String, Long> LastAlert = new ConcurrentHashMap<>();
@@ -170,9 +169,8 @@ public class DenseDrop {
             return;
         }
         Counts.put(key, stat.count);
-        LastVerified.put(key, stat.count);
         Samples.put(key, stat.sample);
-        evaluate(world, chunkX, chunkZ, stat.count, stat.sample);
+        evaluate(world, chunkX, chunkZ, stat);
     }
 
     /** 启动复核驱动任务，重复调用无副作用 */
@@ -218,7 +216,7 @@ public class DenseDrop {
             return;
         }
 
-        List<Item> targets = collectChunkItems(world, chunkX, chunkZ, respectMinAge);
+        List<Item> targets = collectChunkItems(chunkEntities(world, chunkX, chunkZ), respectMinAge);
         forget(chunkKey(world.getName(), chunkX, chunkZ));
         if (targets.isEmpty()) {
             if (callback != null) {
@@ -280,7 +278,6 @@ public class DenseDrop {
     private static int increment(String key) {
         if (Counts.size() > MaxTrackedChunks) {
             Counts.clear();
-            LastVerified.clear();
             Samples.clear();
             LastScan.clear();
             RecheckQueue.clear();
@@ -321,13 +318,11 @@ public class DenseDrop {
         return millis * 1000000L;
     }
 
-    /** 读取单个区块的掉落物数量，区块未加载时返回 null */
+    /** 复核和即时清理共用本次区块快照，区块未加载时数量为零 */
     private static ChunkStat statChunk(World world, int chunkX, int chunkZ) {
-        if (!world.isChunkLoaded(chunkX, chunkZ)) {
-            return null;
-        }
         ChunkStat stat = new ChunkStat();
-        for (Entity entity : chunkEntities(world, chunkX, chunkZ)) {
+        stat.entities = chunkEntities(world, chunkX, chunkZ);
+        for (Entity entity : stat.entities) {
             if (!(entity instanceof Item)) {
                 continue;
             }
@@ -340,10 +335,10 @@ public class DenseDrop {
     }
 
     /** 收集指定区块内需要清理的掉落物，必须在主线程调用 */
-    private static List<Item> collectChunkItems(World world, int chunkX, int chunkZ, boolean respectMinAge) {
+    private static List<Item> collectChunkItems(List<Entity> entities, boolean respectMinAge) {
         List<Item> targets = new ArrayList<>();
         int minAge = nz(Main.ClearItemMinAge);
-        for (Entity entity : chunkEntities(world, chunkX, chunkZ)) {
+        for (Entity entity : entities) {
             if (!(entity instanceof Item)) {
                 continue;
             }
@@ -382,10 +377,7 @@ public class DenseDrop {
         }
 
         if (raw instanceof Entity[]) {
-            for (Entity entity : (Entity[]) raw) {
-                entities.add(entity);
-            }
-            return entities;
+            return Arrays.asList((Entity[]) raw);
         }
         if (raw instanceof Collection) {
             for (Object value : (Collection<?>) raw) {
@@ -409,7 +401,9 @@ public class DenseDrop {
         return entities;
     }
 
-    private static void evaluate(World world, int chunkX, int chunkZ, int count, Location sample) {
+    private static void evaluate(World world, int chunkX, int chunkZ, ChunkStat stat) {
+        int count = stat.count;
+        Location sample = stat.sample;
         if (count <= 0 || sample == null) {
             return;
         }
@@ -419,10 +413,19 @@ public class DenseDrop {
 
         // 即时清理是硬性行为，不受提醒冷却影响；沿用旧语义：保护未满最短存活时间的物品，不放进垃圾箱
         if (nz(Main.ClearItemChunkMaxItems) > 0 && count >= nz(Main.ClearItemChunkMaxItems)) {
+            List<Item> targets = collectChunkItems(stat.entities, true);
+            if (targets.isEmpty()) {
+                return;
+            }
             LastAlert.put(key, now);
-            log("区块掉落物达到即时清理阈值 " + count + " 件，位置 " + describe(world, sample));
-            purgeAsync(world, chunkX, chunkZ, false, true, null);
-            broadcastChunkMaxItems(world, sample, count);
+            forget(key);
+            Bukkit.getScheduler().runTask(Main.plugin, new PurgeJob(targets, false, result -> {
+                if (result.removed > 0) {
+                    log("区块掉落物达到即时清理阈值 " + count + " 件，移除 " + result.removed
+                            + " 件，位置 " + describe(world, sample));
+                    broadcastChunkMaxItems(world, sample, result.removed);
+                }
+            }));
             return;
         }
 
@@ -554,16 +557,19 @@ public class DenseDrop {
     }
 
     /** 移除单件掉落物，放入垃圾箱并累计结果 */
-    private static void removeItem(Item item, boolean toDustbin, Result result) {
+    private static void removeItem(Item item, DustbinBatch bin, Result result) {
         if (item == null || !item.isValid()) {
             return;
         }
+        ItemStack stack;
         Material type;
         int amount;
         try {
-            type = item.getItemStack().getType();
-            amount = item.getItemStack().getAmount();
+            stack = item.getItemStack();
+            type = stack.getType();
+            amount = stack.getAmount();
         } catch (Throwable throwable) {
+            stack = null;
             type = null;
             amount = 0;
         }
@@ -576,10 +582,10 @@ public class DenseDrop {
         if (Main.ClearItemWhiteList != null && Main.ClearItemWhiteList.contains(name)) {
             return;
         }
-        if (toDustbin && (Main.BlockBlackList == null || !Main.BlockBlackList.contains(name))) {
+        if (bin != null && (Main.BlockBlackList == null || !Main.BlockBlackList.contains(name))) {
             // 单件物品入箱失败不能中断整批清理，Dustbin.addItem 内部会读取 ItemMeta
             try {
-                if (Dustbin.addItem(item.getItemStack())) {
+                if (Dustbin.addItem(stack, bin)) {
                     ++result.dustbin;
                 }
             } catch (Throwable throwable) {
@@ -592,7 +598,6 @@ public class DenseDrop {
 
     private static void forget(String key) {
         Counts.remove(key);
-        LastVerified.remove(key);
         Samples.remove(key);
         LastScan.remove(key);
         RecheckQueue.drop(key);
@@ -609,7 +614,6 @@ public class DenseDrop {
         }
         String prefix = worldName + ":";
         Counts.keySet().removeIf(key -> key.startsWith(prefix));
-        LastVerified.keySet().removeIf(key -> key.startsWith(prefix));
         Samples.keySet().removeIf(key -> key.startsWith(prefix));
         LastScan.keySet().removeIf(key -> key.startsWith(prefix));
         RecheckQueue.dropPrefix(prefix);
@@ -645,6 +649,7 @@ public class DenseDrop {
 
     /** 单个区块的统计结果 */
     private static final class ChunkStat {
+        private List<Entity> entities;
         private int count;
         private Location sample;
     }
@@ -675,8 +680,9 @@ public class DenseDrop {
                 batch = 500;
             }
             int end = Math.min(cursor + batch, targets.size());
+            DustbinBatch bin = toDustbin && Main.PublicDustbinEnable ? new DustbinBatch(Dustbin.DustbinList) : null;
             for (; cursor < end; ++cursor) {
-                removeItem(targets.get(cursor), toDustbin, result);
+                removeItem(targets.get(cursor), bin, result);
             }
             if (cursor < targets.size()) {
                 Bukkit.getScheduler().runTask(Main.plugin, this);

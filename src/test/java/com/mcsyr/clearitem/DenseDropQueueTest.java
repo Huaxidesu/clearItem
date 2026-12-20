@@ -69,6 +69,21 @@ public class DenseDropQueueTest {
     }
 
     @Test
+    public void rotatingDeferredChunksAlsoConsumesBudget() {
+        long[] elapsed = {0};
+        DenseDropQueue queue = new DenseDropQueue(() -> elapsed[0]++);
+        Recorder recorder = new Recorder(new FakeClock(0L), 0L);
+        queue.offer("later", null, 0, 1, 1L, 6L);
+        queue.offer("due", null, 0, 0, 1L, 1L);
+        assertEquals(0, queue.drain(1L, 16, 1L, recorder));
+        assertEquals(2, queue.size());
+        assertEquals(1, queue.drain(2L, 16, 1L, recorder));
+        assertEquals("due", recorder.keys.get(0));
+        assertEquals(1, queue.drain(6L, 16, 1L, recorder));
+        assertTrue(queue.isEmpty());
+    }
+
+    @Test
     public void drainStopsWhenBudgetIsSpent() {
         FakeClock clock = new FakeClock(0L);
         DenseDropQueue queue = new DenseDropQueue(clock);

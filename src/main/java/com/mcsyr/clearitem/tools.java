@@ -8,6 +8,7 @@ import net.md_5.bungee.api.chat.ComponentBuilder;
 import net.md_5.bungee.api.chat.HoverEvent;
 import org.bukkit.Bukkit;
 import org.bukkit.World;
+import org.bukkit.inventory.ItemStack;
 import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Boat;
 import org.bukkit.entity.Entity;
@@ -116,19 +117,28 @@ public class tools {
         int DustbinCount = 0;
         List<Entity> Entities = world.getEntities();
 
-        Dustbin.page();
+        DustbinBatch batch = null;
+        if (Main.PublicDustbinEnable) {
+            Dustbin.page();
+            batch = new DustbinBatch(Dustbin.DustbinList);
+        }
 
         for (Entity ent : Entities) {
             if (ent instanceof Item) {
                 Item item = (Item) ent;
-                if (!isTooYoungToClear(item.getTicksLived(), Main.ClearItemMinAge)
-                        && !Main.ClearItemWhiteList.contains(item.getItemStack().getType().name())) {
-                    if (!Main.BlockBlackList.contains(item.getItemStack().getType().name()) && Dustbin.addItem(item.getItemStack())) {
-                        ++DustbinCount;
-                    }
-                    ++count;
-                    ent.remove();
+                if (isTooYoungToClear(item.getTicksLived(), Main.ClearItemMinAge)) {
+                    continue;
                 }
+                ItemStack stack = item.getItemStack();
+                String type = stack.getType().name();
+                if (Main.ClearItemWhiteList.contains(type)) {
+                    continue;
+                }
+                if (batch != null && !Main.BlockBlackList.contains(type) && Dustbin.addItem(stack, batch)) {
+                    ++DustbinCount;
+                }
+                ++count;
+                ent.remove();
             } else if (ent instanceof ItemFrame && Main.ClearItemItemFrame) {
                 ++count;
                 ent.remove();

@@ -99,9 +99,10 @@ public class Event implements Listener {
         int clear = 0;
         int preserve = 0;
 
+        DustbinBatch batch = new DustbinBatch(Dustbin.DustbinList);
         for (ItemStack itemStack : itemStacks) {
           if (itemStack != null) {
-            if (Dustbin.addItem(itemStack)) {
+            if (Dustbin.addItem(itemStack, batch)) {
               inventory.remove(itemStack);
               ++clear;
             } else {

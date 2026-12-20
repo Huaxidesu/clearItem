@@ -8,7 +8,6 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
 import java.util.ArrayList;
-import java.util.Objects;
 
 public class Dustbin {
     public static ArrayList<Inventory> DustbinList = new ArrayList<>();
@@ -17,7 +16,7 @@ public class Dustbin {
     public Dustbin() {
     }
 
-    public static void page() {
+    public static synchronized void page() {
         for (Inventory inv : DustbinList) {
             ItemStack prev = new ItemStack(Material.BOOK);
             ItemMeta prevMeta = prev.getItemMeta();
@@ -46,43 +45,23 @@ public class Dustbin {
     }
 
     public static Boolean addItem(ItemStack itemStack) {
-        Main.DustbinLock = true;
-        if (!tools.isIncludedString(Main.PublicDustbinWhiteListName, Objects.requireNonNull(itemStack.getItemMeta()).getDisplayName())) {
-            for (int page = 0; page < binSize; page++) {
-                ItemStack[] contents = DustbinList.get(page).getContents();
-
-                for (int i = 0; i < contents.length; ++i) {
-                    if (contents[i] == null) {
-
-                        DustbinList.get(page).setItem(i, itemStack);
-                        Main.DustbinLock = false;
-                        return true;
-                    }
-
-                    if (contents[i].isSimilar(itemStack)) {
-                        int remainingQuantity = contents[i].getMaxStackSize() - contents[i].getAmount();
-                        int itemStackAmount = itemStack.getAmount();
-                        if (remainingQuantity > 0) {
-                            if (itemStackAmount <= remainingQuantity) {
-                                contents[i].setAmount(contents[i].getAmount() + itemStackAmount);
-                                DustbinList.get(page).setItem(i, contents[i]);
-                                Main.DustbinLock = false;
-                                return true;
-                            }
-
-                            itemStack.setAmount(itemStackAmount - remainingQuantity);
-                            contents[i].setAmount(contents[i].getAmount() + remainingQuantity);
-                            DustbinList.get(page).setItem(i, contents[i]);
-                        }
-                    }
-                }
-            }
-        }
-        Main.DustbinLock = false;
-        return false;
+        return addItem(itemStack, new DustbinBatch(DustbinList));
     }
 
-    public static void ClearDustbin() {
+    static synchronized boolean addItem(ItemStack itemStack, DustbinBatch batch) {
+        Main.DustbinLock = true;
+        try {
+            ItemMeta meta = itemStack.getItemMeta();
+            if (meta != null && tools.isIncludedString(Main.PublicDustbinWhiteListName, meta.getDisplayName())) {
+                return false;
+            }
+            return batch.insert(itemStack);
+        } finally {
+            Main.DustbinLock = false;
+        }
+    }
+
+    public static synchronized void ClearDustbin() {
         for (Inventory inventory : DustbinList) {
             inventory.clear();
         }

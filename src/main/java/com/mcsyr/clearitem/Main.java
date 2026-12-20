@@ -211,7 +211,7 @@ public class Main extends JavaPlugin {
 
   public static String DenseDropMessagePurgeResult = "";
 
-  public static String Version = "3.4.3";
+  public static String Version = "3.4.4";
 
   public static List<String> Arg1_TabCommand= new ArrayList<>(Arrays.asList("open","share","discard","drop"));
 
